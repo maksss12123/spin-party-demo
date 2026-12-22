@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import sharp from "sharp";
 import WebSocket from "ws";
+import { normalizeDegrees, seatAngle } from "../round-geometry.js";
 import { createApp } from "../server/app.js";
 import { createSessionToken, hashToken, makePassword, newId } from "../server/security.js";
 
@@ -195,6 +196,9 @@ test("two authenticated players synchronize chat, privacy, photos, friends, and 
   const fullRoom = await request(`/api/rooms/${code}/state`, { token: firstToken });
   assert.equal(fullRoom.payload.state.members.length, 12);
   assert.equal(new Set(fullRoom.payload.state.members.map((member) => member.seatIndex)).size, 12);
+  const firstSeatIndex = fullRoom.payload.state.members.find((member) => member.id === first.user.id).seatIndex;
+  const secondSeatIndex = fullRoom.payload.state.members.find((member) => member.id === second.user.id).seatIndex;
+  assert.equal(Math.abs(firstSeatIndex - secondSeatIndex), 6);
 
   const firstPeer = await createPeer(firstToken, code);
   const secondPeer = await createPeer(secondToken, code);
@@ -212,6 +216,20 @@ test("two authenticated players synchronize chat, privacy, photos, friends, and 
   const choosingFirst = await waitForRoomState(firstPeer, (state) => state.round?.phase === "choosing");
   const choosingSecond = await waitForRoomState(secondPeer, (state) => state.round?.phase === "choosing");
   assert.deepEqual(new Set(choosingFirst.round.pairIds), new Set([first.user.id, second.user.id]));
+  const memberById = new Map(choosingFirst.members.map((member) => [member.id, member]));
+  assert.deepEqual(
+    choosingFirst.round.targetSeatIndices,
+    choosingFirst.round.pairIds.map((userId) => memberById.get(userId).seatIndex)
+  );
+  assert.equal(
+    normalizeDegrees(choosingFirst.round.rotationTo),
+    seatAngle(choosingFirst.round.targetSeatIndices[0])
+  );
+  assert.equal(
+    Math.abs(choosingFirst.round.targetSeatIndices[0] - choosingFirst.round.targetSeatIndices[1]),
+    6
+  );
+  assert.deepEqual(choosingSecond.round.targetSeatIndices, choosingFirst.round.targetSeatIndices);
   assert.deepEqual(choosingSecond.round.choices, null);
   firstPeer.clear();
   secondPeer.clear();

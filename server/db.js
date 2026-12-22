@@ -96,11 +96,35 @@ export function createDatabase(databasePath) {
       result_ends_at INTEGER,
       rotation_from REAL NOT NULL,
       rotation_to REAL NOT NULL,
+      first_seat_index INTEGER CHECK (first_seat_index IS NULL OR first_seat_index BETWEEN 0 AND 11),
+      second_seat_index INTEGER CHECK (second_seat_index IS NULL OR second_seat_index BETWEEN 0 AND 11),
       first_choice TEXT CHECK (first_choice IN ('yes', 'no') OR first_choice IS NULL),
       second_choice TEXT CHECK (second_choice IN ('yes', 'no') OR second_choice IS NULL),
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS rounds_room_idx ON rounds(room_code, created_at DESC);
+  `);
+
+  const roundColumns = new Set(db.pragma("table_info(rounds)").map((column) => column.name));
+  if (!roundColumns.has("first_seat_index")) {
+    db.exec("ALTER TABLE rounds ADD COLUMN first_seat_index INTEGER");
+  }
+  if (!roundColumns.has("second_seat_index")) {
+    db.exec("ALTER TABLE rounds ADD COLUMN second_seat_index INTEGER");
+  }
+  db.exec(`
+    UPDATE rounds
+    SET first_seat_index = (
+      SELECT seat_index FROM room_members
+      WHERE room_code = rounds.room_code AND user_id = rounds.first_user_id
+    )
+    WHERE first_seat_index IS NULL;
+    UPDATE rounds
+    SET second_seat_index = (
+      SELECT seat_index FROM room_members
+      WHERE room_code = rounds.room_code AND user_id = rounds.second_user_id
+    )
+    WHERE second_seat_index IS NULL;
   `);
 
   return db;

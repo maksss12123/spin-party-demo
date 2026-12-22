@@ -5,6 +5,11 @@ import { extname, resolve } from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { createDatabase } from "./db.js";
 import {
+  ROOM_SEAT_ASSIGNMENT_ORDER,
+  rotationEndingAt,
+  selectBottleTargets
+} from "../round-geometry.js";
+import {
   createSessionToken,
   hashToken,
   makePassword,
@@ -19,7 +24,7 @@ const RESULT_DURATION_MS = 2000;
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 const ROOM_CAPACITY = 12;
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const STATIC_FILES = new Set(["/index.html", "/app.js", "/styles.css", "/online.css", "/multiplayer-config.js"]);
+const STATIC_FILES = new Set(["/index.html", "/app.js", "/round-geometry.js", "/styles.css", "/online.css", "/multiplayer-config.js"]);
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -117,6 +122,10 @@ function createRoomState(db, roomCode, userId, connectionsByUser) {
       resultEndsAt: round.result_ends_at,
       rotationFrom: round.rotation_from,
       rotationTo: round.rotation_to,
+      targetSeatIndices: Number.isInteger(round.first_seat_index)
+        && Number.isInteger(round.second_seat_index)
+        ? [round.first_seat_index, round.second_seat_index]
+        : null,
       choices,
       myChoice
     } : null,
@@ -304,34 +313,23 @@ export function createApp({
     scheduleRound(updated, updated.result_ends_at);
   }
 
-  function pickPair(members, previousRound) {
-    let available = [...members];
-    if (available.length > 2 && previousRound) {
-      const previousPair = new Set([previousRound.first_user_id, previousRound.second_user_id]);
-      const alternatives = available.filter((member) => !previousPair.has(member.userId));
-      if (alternatives.length >= 2) available = alternatives;
-    }
-    for (let i = available.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [available[i], available[j]] = [available[j], available[i]];
-    }
-    return available.slice(0, 2);
-  }
-
   function startRound(roomCode) {
     const members = activeRoomMembers(roomCode);
     if (members.length < 2) return null;
     const previous = latestRound(db, roomCode);
-    const [first, second] = pickPair(members, previous);
+    const targets = selectBottleTargets(members, previous);
+    if (!targets) return null;
     const room = db.prepare("SELECT rotation FROM rooms WHERE code = ?").get(roomCode);
     const rotationFrom = room?.rotation ?? 0;
-    const rotationTo = rotationFrom + 360 * 4 + first.seatIndex * 30 + 360;
+    const rotationTo = rotationEndingAt(rotationFrom, targets.targetAngle);
     const now = Date.now();
     const round = {
       id: newId(),
       roomCode,
-      firstId: first.userId,
-      secondId: second.userId,
+      firstId: targets.first.userId,
+      secondId: targets.second.userId,
+      firstSeatIndex: targets.targetSeatIndices[0],
+      secondSeatIndex: targets.targetSeatIndices[1],
       spinStartedAt: now,
       spinEndsAt: now + SPIN_DURATION_MS,
       rotationFrom,
@@ -340,10 +338,10 @@ export function createApp({
     db.prepare(`
       INSERT INTO rounds (
         id, room_code, first_user_id, second_user_id, phase, spin_started_at, spin_ends_at,
-        rotation_from, rotation_to, created_at
-      ) VALUES (?, ?, ?, ?, 'spinning', ?, ?, ?, ?, ?)
+        rotation_from, rotation_to, first_seat_index, second_seat_index, created_at
+      ) VALUES (?, ?, ?, ?, 'spinning', ?, ?, ?, ?, ?, ?, ?)
     `).run(round.id, round.roomCode, round.firstId, round.secondId, round.spinStartedAt,
-      round.spinEndsAt, round.rotationFrom, round.rotationTo, now);
+      round.spinEndsAt, round.rotationFrom, round.rotationTo, round.firstSeatIndex, round.secondSeatIndex, now);
     db.prepare("UPDATE rooms SET rotation = ? WHERE code = ?").run(rotationTo, roomCode);
     const created = db.prepare("SELECT * FROM rounds WHERE id = ?").get(round.id);
     broadcastRoom(roomCode);
@@ -599,7 +597,7 @@ export function createApp({
         if (existing && existing.roomCode !== roomCode) throw new HttpError(409, "ALREADY_IN_ROOM", "Сначала выйдите из текущей комнаты.");
         if (!existing) {
           const used = new Set(db.prepare("SELECT seat_index AS seatIndex FROM room_members WHERE room_code = ?").all(roomCode).map((item) => item.seatIndex));
-          const seatIndex = Array.from({ length: ROOM_CAPACITY }, (_, index) => index).find((index) => !used.has(index));
+          const seatIndex = ROOM_SEAT_ASSIGNMENT_ORDER.find((index) => !used.has(index));
           if (seatIndex === undefined) throw new HttpError(409, "ROOM_FULL", "В комнате уже заняты все 12 мест.");
           db.prepare("INSERT INTO room_members (room_code, user_id, seat_index, joined_at) VALUES (?, ?, ?, ?)")
             .run(roomCode, user.id, seatIndex, Date.now());

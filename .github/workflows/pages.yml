@@ -29,7 +29,7 @@ jobs:
       - name: Prepare static site
         run: |
           mkdir -p _site
-          cp index.html app.js multiplayer-config.js online.css styles.css _site/
+          cp index.html app.js round-geometry.js multiplayer-config.js online.css styles.css _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

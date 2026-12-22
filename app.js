@@ -1,3 +1,9 @@
+import {
+  ROOM_SEAT_COUNT,
+  bearingFromCenter,
+  mapLogicalRotationToVisual
+} from "./round-geometry.js?v=5";
+
 (() => {
   const SESSION_KEY = "spin-party-session-v1";
   const githubPages = location.hostname.endsWith(".github.io") || location.hostname === "github.io";
@@ -319,12 +325,17 @@
 
     const seats = $("#table-seats");
     seats.replaceChildren();
-    for (let index = 0; index < 12; index += 1) {
-      const angle = (index / 12) * Math.PI * 2 - Math.PI / 2;
+    const showTargetSeats = state.round
+      && ["choosing", "result", "timed_out"].includes(state.round.phase);
+    const targetSeatIndices = new Set(showTargetSeats ? state.round.targetSeatIndices ?? [] : []);
+    for (let index = 0; index < ROOM_SEAT_COUNT; index += 1) {
+      const angle = (index / ROOM_SEAT_COUNT) * Math.PI * 2 - Math.PI / 2;
       const member = state.members.find((item) => item.seatIndex === index);
       const seat = document.createElement("button");
       seat.type = "button";
-      seat.className = `player-seat${member ? " occupied" : " empty"}${member?.id === currentUser?.id ? " is-me" : ""}${member && !member.isOnline ? " is-away" : ""}`;
+      seat.className = `player-seat${member ? " occupied" : " empty"}${member?.id === currentUser?.id ? " is-me" : ""}${member && !member.isOnline ? " is-away" : ""}${targetSeatIndices.has(index) ? " is-round-target" : ""}`;
+      seat.dataset.seatIndex = String(index);
+      if (member) seat.dataset.userId = member.id;
       seat.style.left = `${50 + 43 * Math.cos(angle)}%`;
       seat.style.top = `${50 + 42 * Math.sin(angle)}%`;
       seat.setAttribute("aria-label", member ? `Профиль ${member.displayName}` : `Свободное место ${index + 1}`);
@@ -367,7 +378,7 @@
       $("#center-caption").textContent = "Для первого раунда нужны два игрока онлайн";
       return;
     }
-    const now = Date.now() + serverOffset;
+    const seatBearings = getSeatBearings(bottle);
     if (round.phase === "spinning") {
       $("#round-status").textContent = "БУТЫЛОЧКА";
       $("#center-caption").textContent = "Выбирается пара…";
@@ -377,18 +388,38 @@
       const step = () => {
         const progress = Math.max(0, Math.min(1, ((Date.now() + serverOffset) - round.spinStartedAt) / duration));
         const ease = 1 - Math.pow(1 - progress, 3);
-        bottle.style.transform = `rotate(${from + (to - from) * ease}deg)`;
+        const logicalRotation = from + (to - from) * ease;
+        const visualRotation = mapLogicalRotationToVisual(logicalRotation, seatBearings);
+        bottle.style.transform = `rotate(${visualRotation}deg)`;
         if (progress < 1) bottleFrame = requestAnimationFrame(step);
         else bottleFrame = 0;
       };
       step();
     } else {
-      bottle.style.transform = `rotate(${round.rotationTo}deg)`;
+      const visualRotation = mapLogicalRotationToVisual(round.rotationTo, seatBearings);
+      bottle.style.transform = `rotate(${visualRotation}deg)`;
       $("#round-status").textContent = round.phase === "choosing" ? "ВЫБОР ПАРЫ" : "РАУНД ЗАВЕРШЁН";
       $("#center-caption").textContent = round.phase === "choosing"
         ? "Пара решает вдвоём"
         : round.phase === "timed_out" ? "Раунд завершён" : "Ответы приняты";
     }
+  }
+
+  function getSeatBearings(bottle) {
+    const bottleRect = bottle.getBoundingClientRect();
+    const centerX = bottleRect.left + bottleRect.width / 2;
+    const centerY = bottleRect.top + bottleRect.height / 2;
+    return Array.from({ length: ROOM_SEAT_COUNT }, (_, seatIndex) => {
+      const seat = document.querySelector(`#table-seats [data-seat-index="${seatIndex}"]`);
+      if (!seat) throw new Error(`Missing table seat ${seatIndex}.`);
+      const rect = seat.getBoundingClientRect();
+      return bearingFromCenter(
+        centerX,
+        centerY,
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2
+      );
+    });
   }
 
   function avatarBlock(person, className = "") {

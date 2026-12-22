@@ -13,9 +13,9 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="styles.css?v=3" />
-    <link rel="stylesheet" href="online.css?v=3" />
-    <script src="multiplayer-config.js?v=3" defer></script>
-    <script src="app.js?v=3" defer></script>
+    <link rel="stylesheet" href="online.css?v=8" />
+    <script src="multiplayer-config.js?v=4"></script>
+    <script type="module" src="app.js?v=5"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -146,12 +146,14 @@
                   <div class="table-seats" id="table-seats"></div>
                   <div class="table-center">
                     <span class="center-mark">КРУГ <i>·</i> ОНЛАЙН</span>
-                    <div class="bottle" id="bottle" aria-hidden="true">
+                    <div class="center-caption" id="center-caption">Для первого раунда нужны два игрока онлайн</div>
+                  </div>
+                  <div class="bottle-anchor" aria-hidden="true">
+                    <div class="bottle" id="bottle">
                       <span class="bottle-neck"></span>
                       <span class="bottle-body"></span>
                       <span class="bottle-glint"></span>
                     </div>
-                    <div class="center-caption" id="center-caption">Для первого раунда нужны два игрока онлайн</div>
                   </div>
                   <div class="pair-center" id="pair-center" hidden></div>
                   <div class="table-spark table-spark-a" aria-hidden="true">✦</div>
